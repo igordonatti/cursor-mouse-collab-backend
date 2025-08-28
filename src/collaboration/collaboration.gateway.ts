@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unused-vars */
 import { Logger } from '@nestjs/common';
 import {
+  ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
@@ -17,18 +18,17 @@ interface ConnectedUser {
   color: string;
 }
 
-@WebSocketGateway()
+@WebSocketGateway({
+  cors: {
+    origin: '*',
+  },
+})
 export class CollaborationGateway
   implements OnGatewayConnection, OnGatewayDisconnect
 {
   @WebSocketServer() server: Server;
   private logger: Logger = new Logger('AppGateway');
   private connectedUsers = new Map<string, ConnectedUser>();
-
-  @SubscribeMessage('msgToServer')
-  handleMessage(@MessageBody() message: string): void {
-    this.server.emit('msgToClient', message);
-  }
 
   handleConnection(client: Socket, ...args: any[]) {
     this.logger.log(`Cliente conectado: ${client.id}`);
@@ -52,5 +52,28 @@ export class CollaborationGateway
 
   handleDisconnect(client: Socket) {
     this.logger.log(`Cliente desconectado: ${client.id}`);
+
+    // Remove o usuário do nosso Map
+    this.connectedUsers.delete(client.id);
+
+    // Informa a todos os clientes que este usuário saiu
+    this.server.emit('user-left', client.id);
+  }
+
+  @SubscribeMessage('cursor-move')
+  handleCursorMove(
+    @MessageBody() data: { x: number; y: number },
+    @ConnectedSocket() client: Socket,
+  ): void {
+    const clientId = client.id;
+
+    const updatePayload = {
+      id: clientId,
+      x: data.x,
+      y: data.y,
+    };
+
+    // Reenvia a mensagem para TODOS os outros clientes, exceto para quem enviou
+    client.broadcast.emit('cursor-update', updatePayload);
   }
 }
